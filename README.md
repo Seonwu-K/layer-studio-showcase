@@ -1,15 +1,17 @@
 # Layer Studio: 핵심 코드와 검증 방식
 
 Layer Studio는 그림 과제를 퀘스트 형식으로 수행하는 그림 교육 플랫폼입니다.
-이 저장소는 Layer Studio 백엔드의 핵심 코드를 발췌한 것입니다.
+이 저장소는 Layer Studio의 핵심 코드를 발췌한 것입니다.
 원본은 운영 중인 서비스의 비공개 저장소입니다. 원본은 Next.js와 Spring Boot로 구성한 모노레포입니다.
-이 저장소에는 설계 의도를 설명하는 데 필요한 파일만 옮겼습니다.
+이 저장소에는 제품 판단과 설계 의도를 설명하는 데 필요한 파일만 옮겼습니다.
 
 - 이 저장소는 읽기 전용 발췌본입니다. 일부 파일만 있으므로 빌드할 수 없습니다.
 - 이 문서의 수치는 원본 저장소에서 실행한 결과입니다.
 - 패키지 경로는 원본과 같습니다.
-- 커밋 이력, 설정, 인프라 코드, 프론트엔드, 리소스는 포함하지 않았습니다.
-- 스택: Java 21, Spring Boot 3.5, JPA, PostgreSQL, Flyway, JUnit 5, Testcontainers, ArchUnit, jqwik, PIT
+- 커밋 이력, 설정, 인프라 코드, 화면 컴포넌트, 리소스는 포함하지 않았습니다.
+- 서버: Java 21, Spring Boot 3.5, JPA, PostgreSQL, Flyway, JUnit 5, Testcontainers, ArchUnit, jqwik, PIT
+- 웹: TypeScript, Next.js, Playwright
+- 운영: AWS EC2, Docker Compose, Vercel, GitHub Actions
 
 ## 이 저장소의 목적
 
@@ -25,7 +27,61 @@ Layer Studio는 그림 과제를 퀘스트 형식으로 수행하는 그림 교�
 | 도메인 규칙을 객체에 어떻게 넣었는가 | `submission/domain/Submission.java`, `LatePenalty.java`, `userquest/domain/UserQuest.java` |
 | 포인트 잔액을 어떻게 보호하는가 | `point/service/PointLedgerService.java`, `shop/service/ShopService.java`, ADR-011 |
 | 테스트가 결함을 찾는지 어떻게 확인하는가 | `docs/engineering/test-effectiveness.md`, `backend/scripts/fault-injection.sh` |
-| AI와 어떤 절차로 작업하는가 | `docs/process/ai-workflow.md`, `docs/review/review-policy.md` |
+| AI와 어떤 절차로 작업하는가 | `AGENTS.md`, `.claude/hooks/guard-hard-rules.py`, `docs/process/ai-workflow.md` |
+| 화면의 동작을 어떻게 검증하는가 | `frontend/e2e/feature-map.ts`, `frontend/e2e/quest-core-loop.spec.ts` |
+| 사용자의 문제를 어떤 기능으로 해결했는가 | `frontend/lib/teacher-dashboard.ts`, `operationalreport/`, `frontend/lib/shop-purchase.ts` |
+
+## 제품과 운영
+
+### 제품이 해결하는 문제
+
+Layer Studio의 사용자는 두 종류입니다. 그림을 배우는 학생과 과제를 검수하는 선생님입니다.
+
+- 학생의 문제: 그림 과제를 꾸준히 제출하기 어렵습니다. 그래서 과제를 퀘스트로 만들었습니다. 학생은 과제를 제출하고 보상을 받습니다. 승인된 작품은 성장 기록으로 남습니다.
+- 선생님의 문제: 과제 할당, 검수, 피드백을 반복해야 합니다. 그래서 관리자 화면은 반복 작업의 속도를 우선합니다.
+
+만들지 않기로 한 기능도 정했습니다. 제출물 자동 승인, 실시간 채팅, 네이티브 앱, 출석 보상은 범위에 넣지 않았습니다.
+첫 범위는 "과제 확인, 제출, 검수와 보완 요청, 기록 축적"이 실제로 동작하는 것이었습니다.
+
+### 만든 범위
+
+| 영역 | 내용 |
+|---|---|
+| 서버 | API, 도메인 모델, DB 스키마와 마이그레이션 |
+| 웹 | 학생 화면, 관리자 화면. 화면 구현은 AI에 많이 맡겼습니다. 화면의 동작은 E2E 테스트와 기능 목록으로 검증합니다 |
+| 운영 도구 | 선생님 대시보드, 검수 대기열, 사용자 활동 조회, 운영 리포트 관리 |
+| 인프라 | AWS EC2와 Docker Compose 배포, Vercel 배포, GitHub Actions의 CI와 배포 |
+| 운영 | DB 백업과 시점 복원(PITR), 월별 복원 리허설, 외부 감시와 알림 |
+
+### 사용자의 문제에서 시작한 기능
+
+- **선생님 대시보드** (`frontend/lib/teacher-dashboard.ts`). 선생님은 "오늘 어떤 학생을 확인해야 하는가"를 알기 어려웠습니다. 대시보드는 확인이 필요한 학생을 계산합니다. 기준은 두 가지입니다. HP가 30 이하인 학생입니다. 진행 중인 과제가 있는데 7일 동안 제출이 없는 학생입니다. 이 계산은 화면에서 분리했습니다. 그래서 기준을 단위 테스트로 고정할 수 있습니다.
+- **운영 리포트** (`operationalreport/`). 학생이 버그와 개선 요청을 서비스 안에서 보냅니다. 서버는 리포트를 저장하고 커밋한 후에 알림을 보냅니다(`OperationalReportNotificationListener`). 알림 전송이 실패해도 리포트는 남습니다. 전송 결과는 `SENT`, `FAILED`, `SKIPPED`로 기록합니다.
+- **구매 재시도** (`frontend/lib/shop-purchase.ts`). 모바일에서는 구매 응답을 받지 못하는 일이 있습니다. 이때 사용자가 다시 누르면 포인트를 두 번 차감할 수 있습니다. 웹은 확정되지 않은 구매의 멱등 키를 사용자별로 보관합니다. 화면을 다시 열어도 같은 키로 재시도합니다. 서버는 같은 키의 요청을 한 번만 차감합니다(`SHOP-001`).
+- **재제출과 보상 회수** (`submission/service/SubmissionService.java`). 승인받은 과제를 다시 제출할 수 있습니다. 이때 이전 보상을 일부만 회수하면 학생이 포인트를 계속 얻을 수 있습니다. 그래서 전액을 회수할 수 없으면 재제출을 거부합니다(`QUEST-002`).
+
+### 운영 중에 발생한 사고와 변경한 것
+
+**2026-08-31: 운영 DB의 데이터를 잃었습니다**
+
+- 무료 요금제의 호스팅 DB가 삭제되었습니다. 백업이 없었습니다. 사용자, 제출물, 포인트 데이터를 복구할 수 없었습니다.
+- 원인은 두 가지입니다. 무료 요금제의 수명 제한을 알고 있었습니다. 그러나 백업을 자동화하지 않았습니다.
+- 변경한 것은 다음과 같습니다.
+  - DB를 직접 운영하는 서버로 옮겼습니다.
+  - 전체 백업과 증분 백업을 정해진 시각에 자동으로 실행합니다.
+  - 시점 복원(PITR) 절차를 문서로 만들었습니다. 복원 리허설은 월별로 실행합니다.
+  - 외부 감시가 백업 상태를 확인하고 문제를 알립니다.
+- 배경과 결정은 비공개 저장소의 ADR과 사고 기록에 있습니다.
+
+**2026-09-02: 복원 리허설이 운영 백업 저장소에 영향을 주었습니다**
+
+- 리허설 서버에서 배포 스크립트를 실행했습니다. 그러자 리허설 서버의 WAL 파일이 운영 백업 저장소에 기록되었습니다.
+- 원인은 틀린 가정입니다. "배포 스크립트는 DB 컨테이너를 변경하지 않는다"고 문서에 적었습니다. 그러나 Docker Compose는 의존하는 서비스의 설정이 다르면 그 서비스를 먼저 다시 만듭니다.
+- 이 사고는 원인과 함께 사고 기록에 남겼습니다. 사고 기록은 재발 방지에 필요한 사고만 기록합니다.
+
+두 사고의 공통 원인은 확인하지 않은 가정입니다. 그래서 지금은 가정을 실행 결과로 확인합니다. 5장의 결함 주입과 월별 복원 리허설이 그 예입니다.
+
+---
 
 ## 서비스의 핵심 흐름
 
@@ -262,6 +318,15 @@ PIT는 도메인 클래스 7개의 조건, 경계값, 반환값을 변경합니�
 - `submission/domain/LatePenaltyProperties`는 임의의 보상, 마감 시각, 제출 시각을 생성합니다. 그리고 두 가지를 확인합니다. 감액한 보상은 0 이상이고 원래 보상 이하입니다. 늦게 제출할수록 보상은 늘지 않습니다.
 - `submission/domain/SubmissionLifecycleProperties`는 제출, 승인, 보완 요청, 반려를 임의의 순서로 실행합니다. 한 번에 최대 40단계를 실행합니다. 각 단계에서 `QUEST-001`, `QUEST-002`, `REWARD-003`을 확인합니다. 허용하지 않는 행위는 거부되어야 합니다. 거부 후에 상태가 바뀌면 안 됩니다. 이 테스트의 목적은 사람이 예상하지 못한 실행 순서를 찾는 것입니다.
 
+### 화면의 동작도 같은 원칙으로 검증한다
+
+- `frontend/e2e/feature-map.ts`는 사용자 기능 38개의 목록입니다. 각 기능에는 그 기능을 검증하는 Playwright 스펙이 연결되어 있습니다.
+- 현재 35개 기능에 스펙이 있습니다. 스펙이 없는 기능은 3개입니다: 디스코드 인증 회원가입, 디스코드 로그인, 아카이브 공개와 대표 이미지 운영. 앞의 두 기능은 외부 인증이 필요합니다.
+- `frontend/e2e/feature-map.test.ts`는 기능 목록과 스펙 파일이 일치하는지 검사합니다. 스펙을 삭제하고 목록을 수정하지 않으면 이 테스트가 실패합니다.
+- `frontend/e2e/feature-map-coverage.ts`는 검증한 기능과 검증하지 않은 기능을 출력합니다. 그래서 검증하지 않은 범위를 숨길 수 없습니다.
+- `frontend/e2e/quest-core-loop.spec.ts`는 핵심 흐름 전체를 브라우저에서 실행합니다. 관리자가 과제를 만들고 할당합니다. 학생이 제출합니다. 관리자가 승인합니다. 그 후에 학생의 포인트가 보상만큼 늘었는지 확인합니다.
+- E2E 테스트는 CI 필수 검사입니다(`.github/workflows/e2e.yml`).
+
 ### 이 결과로 알 수 없는 것
 
 - 목록에 없는 결함은 테스트가 찾는다고 말할 수 없습니다. 예: 잘못 이해한 요구사항, 정의하지 않은 불변식.
@@ -280,8 +345,20 @@ PIT는 도메인 클래스 7개의 조건, 경계값, 반환값을 변경합니�
 
 ## 6. AI와 작업하는 방식
 
-작업 절차는 [`docs/process/ai-workflow.md`](docs/process/ai-workflow.md)에 있습니다.
-리뷰 기준은 [`docs/review/review-policy.md`](docs/review/review-policy.md)에 있습니다.
+코딩 에이전트는 Claude Code와 Codex를 사용합니다. Claude Code로 구현하고 Codex로 PR을 리뷰합니다.
+
+| 파일 | 역할 |
+|---|---|
+| [`AGENTS.md`](AGENTS.md), [`backend/AGENTS.md`](backend/AGENTS.md) | 두 에이전트가 함께 읽는 공통 규칙과 리뷰 기준 |
+| [`.claude/hooks/guard-hard-rules.py`](.claude/hooks/guard-hard-rules.py) | 반드시 지켜야 하는 규칙을 실행 전에 검사하는 훅 |
+| [`.agents/skills/`](.agents/skills) | 계약과 스키마 변경, 운영, 문서, PR 리뷰 대응의 작업 절차 |
+| [`docs/process/ai-workflow.md`](docs/process/ai-workflow.md) | 작업 등급별 절차 |
+| [`docs/review/review-policy.md`](docs/review/review-policy.md) | 리뷰 기준 |
+
+문서의 규칙은 AI가 지킨다는 보장이 없습니다. 그래서 위반하면 되돌리기 어려운 규칙은 훅으로 막습니다.
+훅은 세 가지를 차단합니다: `main` 브랜치 직접 push, 비밀값 파일 접근, 테스트 파일 삭제.
+나머지 규칙은 문서에 둡니다. 훅이 많으면 정상 작업도 차단되기 때문입니다.
+훅 자체의 결함도 Codex 리뷰에서 찾아 수정했습니다. 수정 내용은 훅의 주석에 있습니다.
 
 **이전부터 적용한 것**
 
@@ -327,6 +404,11 @@ PIT는 도메인 클래스 7개의 조건, 경계값, 반환값을 변경합니�
 ## 파일 구성
 
 ```text
+AGENTS.md, CLAUDE.md             에이전트 공통 규칙
+.claude/hooks/                   규칙을 실행 전에 검사하는 훅
+.agents/skills/                  작업별 절차
+.github/workflows/e2e.yml        E2E 필수 검사
+
 backend/
 ├── build.gradle                 PIT, jqwik 설정
 ├── scripts/fault-injection.sh   결함 주입 스크립트
@@ -338,6 +420,7 @@ backend/
     ├── shop/            구매 멱등성(ShopService), 효과 전략(service/effect)
     ├── like/            PUT으로 최종 상태를 지정하는 좋아요
     ├── file/            저장소 구현을 감추는 FileStorage 인터페이스
+    ├── operationalreport/  운영 리포트와 커밋 후 알림
     ├── user/            User (잔액, EXP, HP 변경 메서드)
     └── global/          공통 응답 형식, ErrorCode, 전역 예외 처리
 
@@ -348,8 +431,13 @@ backend/src/test/java/com/layerstudio/backend/
 ├── point/           원장 흐름, 월 경계 집계(PostgreSQL)
 ├── admin/           검수 관리 흐름(재검수 거부 포함)
 ├── auth/            동시 요청에서 페널티 1회 적용(PostgreSQL)
+├── operationalreport/  리포트 조회 권한, 알림 결과 기록
 ├── global/error/    입력 오류에 500을 반환하지 않는지 검사
 └── support/         CI에서 건너뛴 Docker 테스트를 실패로 처리하는 조건
+
+frontend/
+├── lib/             선생님 대시보드 계산, 구매 재시도의 멱등 키 보관 (각각 단위 테스트 포함)
+└── e2e/             기능 목록(feature-map)과 핵심 흐름 Playwright 스펙
 
 docs/
 ├── engineering/     불변식, 테스트 유효성, 테스트 전략
