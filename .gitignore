@@ -1,0 +1,4 @@
+.jqwik-database
+.gradle/
+build/
+.DS_Store

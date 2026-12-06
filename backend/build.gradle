@@ -1,0 +1,110 @@
+plugins {
+    id 'java'
+    id 'checkstyle'
+    id 'org.springframework.boot' version '3.5.16'
+    id 'io.spring.dependency-management' version '1.1.7'
+    id 'info.solidsoft.pitest' version '1.15.0'
+}
+
+group = 'com.layerstudio'
+version = '0.0.1-SNAPSHOT'
+
+java {
+    toolchain {
+        languageVersion = JavaLanguageVersion.of(21)
+    }
+}
+
+repositories {
+    mavenCentral()
+}
+
+// Boot 3.5.16 BOM이 고정한 버전에 알려진 취약점이 남아 있어 패치 버전을 직접 지정한다(#188).
+// Boot BOM이 아래 버전 이상을 포함하면 해당 줄을 지운다.
+ext['tomcat.version'] = '10.1.62'
+ext['netty.version'] = '4.1.141.Final'
+ext['jackson-bom.version'] = '2.21.9'
+ext['postgresql.version'] = '42.7.15'
+// AWS SDK가 요구하는 버전이다. Boot BOM은 이보다 낮은 버전으로 내린다.
+ext['httpclient5.version'] = '5.6.4'
+ext['httpcore5.version'] = '5.4.3'
+
+checkstyle {
+    toolVersion = '10.21.4'
+    configFile = file('config/checkstyle/checkstyle.xml')
+    // 기존 코드에는 경고로 적용한다. 검사기 설정·실행 오류는 실패로 유지한다.
+    maxWarnings = Integer.MAX_VALUE
+}
+
+dependencies {
+    implementation 'org.springframework.boot:spring-boot-starter-web'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+    implementation 'org.springframework.boot:spring-boot-starter-data-jpa'
+    implementation 'org.springframework.boot:spring-boot-starter-security'
+    implementation 'org.flywaydb:flyway-core'
+    implementation 'software.amazon.awssdk:s3:2.59.11'
+    implementation 'net.coobird:thumbnailator:0.4.21'
+
+    runtimeOnly 'com.h2database:h2'
+    runtimeOnly 'org.postgresql:postgresql'
+    // Flyway 10부터 DB별 지원이 별도 모듈로 분리됐다. H2는 flyway-core에 있지만 Postgres는 없다.
+    runtimeOnly 'org.flywaydb:flyway-database-postgresql'
+
+    testImplementation 'org.springframework.boot:spring-boot-starter-test'
+    testImplementation 'org.springframework.boot:spring-boot-testcontainers'
+    testImplementation 'org.springframework.security:spring-security-test'
+    testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.1'
+    testImplementation 'org.testcontainers:junit-jupiter'
+    testImplementation 'org.testcontainers:postgresql'
+    testImplementation 'com.tngtech.archunit:archunit-junit5:1.5.1'
+    // 예시 몇 개가 아니라 임의의 입력·실행 순서에서 불변식이 유지되는지 확인한다(docs/engineering/invariants.md).
+    testImplementation 'net.jqwik:jqwik:1.9.2'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+
+    // Gradle은 기본적으로 테스트 결과 요약을 찍지 않아서, 건너뛴 테스트가 있어도 로그만 보고는
+    // 알 수 없다. 건너뛴 테스트는 "통과"가 아니라 "검증 안 됨"이므로 눈에 보여야 한다.
+    testLogging {
+        events 'skipped', 'failed'
+        exceptionFormat = 'short'
+    }
+
+    afterSuite { descriptor, result ->
+        if (descriptor.parent == null) {
+            println "테스트 결과: ${result.testCount}개 중 성공 ${result.successfulTestCount}, " +
+                    "실패 ${result.failedTestCount}, 건너뜀 ${result.skippedTestCount}"
+        }
+    }
+}
+
+tasks.named('bootJar') {
+    archiveFileName = 'layer-studio-backend.jar'
+}
+
+// 변이 테스트: 도메인 규칙에 작은 결함을 넣었을 때 테스트가 실패하는지 확인한다.
+// 느리고 DB 잠금·트랜잭션 결함은 만들지 못하므로 build에는 넣지 않고 `./gradlew pitest`로 직접 실행한다.
+// 대상과 결과 해석은 docs/engineering/test-effectiveness.md를 따른다.
+pitest {
+    junit5PluginVersion = '1.2.1'
+    targetClasses = [
+            'com.layerstudio.backend.submission.domain.LatePenalty',
+            'com.layerstudio.backend.submission.domain.Submission',
+            'com.layerstudio.backend.submission.domain.ReviewDecision',
+            'com.layerstudio.backend.quest.domain.QuestReward',
+            'com.layerstudio.backend.userquest.domain.UserQuest',
+            'com.layerstudio.backend.shop.domain.ShopItem',
+            'com.layerstudio.backend.shop.domain.ShopPurchaseRecord',
+    ]
+    targetTests = [
+            'com.layerstudio.backend.submission.domain.*',
+            'com.layerstudio.backend.quest.domain.*',
+            'com.layerstudio.backend.userquest.domain.*',
+            'com.layerstudio.backend.shop.domain.*',
+    ]
+    threads = 4
+    outputFormats = ['HTML', 'XML']
+    timestampedReports = false
+}
